@@ -7,8 +7,13 @@
 # already signed in to Xcode. No password is stored here.
 #
 # launchd runs it once a day at 8 PM (or when the Mac wakes, if it was asleep).
-# It does nothing unless the last good install is more than 4 days old, so it gets
-# 3 tries (days 4, 5, 6) to find the phone before the 7-day signature runs out.
+# It does nothing while the signature on the phone has more than 3 days left, so it
+# gets 3 tries (days 4, 5, 6) to find the phone before the 7-day signature runs out.
+#
+# WHY it moves the old profiles aside before it builds: Xcode reuses a cached
+# provisioning profile while it is still valid. A re-install with that profile does
+# NOT add days. (Nov 12 install reused a profile that expired Nov 13, and the app
+# stopped.) With no cached profile, Xcode gets a new one that lasts 7 days.
 #
 # Run it by hand:   FORCE=1 ~/Library/Application\ Support/DictusAutoSign/Dictus\ AutoSign.app/Contents/MacOS/dictus-autosign
 # Log:              ~/Library/Application Support/DictusAutoSign/autosign.log
@@ -25,7 +30,10 @@ STAMP="$BASE/last-success"
 REPO="https://github.com/espoogy/dictus-ios.git"
 BRANCH="self-hosted"
 DEVICE="${DICTUS_DEVICE:-BD3CC89F-741F-5310-9393-000CA0C2CD7B}"   # Josh's iPhone
-MAX_AGE_DAYS=4
+RENEW_DAYS=3                               # renew when the signature has less left
+EXPIRY_FILE="$BASE/installed-profile-expires"   # epoch seconds, from the last install
+PROFILES="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+OLD_PROFILES="$BASE/old-profiles"
 LOCK="$BASE/.lock"
 
 mkdir -p "$BASE"
@@ -45,17 +53,39 @@ notify() {
 }
 trap 'echo "FAILED"; notify "Re-sign failed. Open the log: ~/Library/Application Support/DictusAutoSign/autosign.log"' ERR
 
-# Skip if the last good install is recent.
-if [[ -z "${FORCE:-}" && -f "$STAMP" && -n "$(find "$STAMP" -mtime -${MAX_AGE_DAYS})" ]]; then
-  echo "Last install is less than ${MAX_AGE_DAYS} days old. Nothing to do."
+# Expiry date (ISO 8601, UTC) of a provisioning profile file.
+profile_expiry() {
+  security cms -D -i "$1" 2>/dev/null | plutil -extract ExpirationDate raw - 2>/dev/null
+}
+
+# Skip if the signature on the phone still has more than RENEW_DAYS left.
+SECONDS_LEFT=0
+if [[ -f "$EXPIRY_FILE" ]]; then
+  SECONDS_LEFT=$(( $(<"$EXPIRY_FILE") - $(date +%s) ))
+fi
+if [[ -z "${FORCE:-}" ]] && (( SECONDS_LEFT > RENEW_DAYS * 86400 )); then
+  echo "Signature is good until $(date -r "$(<"$EXPIRY_FILE")"). Nothing to do."
   exit 0
 fi
 
-# Skip quietly if the phone is not on the network right now. The next run tries again.
+# Skip if the phone is not on the network right now. The next run tries again.
+# Warn when less than 1 day is left, so there is time to find the phone.
 if ! xcrun devicectl list devices 2>/dev/null | grep "$DEVICE" | grep -qE "available|connected"; then
   echo "iPhone not reachable. Will try again later."
+  if (( SECONDS_LEFT < 86400 )); then
+    notify "Dictus stops working soon. Unlock your iPhone on the same Wi-Fi as this Mac."
+  fi
   exit 0
 fi
+
+# Make Xcode get new 7-day profiles (see the note at the top).
+mkdir -p "$OLD_PROFILES"
+for f in "$PROFILES"/*.mobileprovision(N); do
+  if security cms -D -i "$f" 2>/dev/null | plutil -extract Name raw - 2>/dev/null | grep -q "io.aequari.dictus"; then
+    mv -f "$f" "$OLD_PROFILES/"
+  fi
+done
+find "$OLD_PROFILES" -name "*.mobileprovision" -mtime +30 -delete 2>/dev/null || true
 
 # Get the newest code from your fork.
 if [[ ! -d "$SRC/.git" ]]; then
@@ -82,5 +112,8 @@ APP="$BASE/build/Build/Products/Release-iphoneos/DictusApp.app"
 xcrun devicectl device install app --device "$DEVICE" "$APP"
 
 touch "$STAMP"
-echo "OK"
-notify "Dictus re-installed. Good for 7 more days."
+EXPIRES_ISO=$(profile_expiry "$APP/embedded.mobileprovision")
+date -j -u -f "%Y-%m-%dT%H:%M:%SZ" "$EXPIRES_ISO" +%s >"$EXPIRY_FILE"
+UNTIL=$(date -r "$(<"$EXPIRY_FILE")" "+%a %b %-d, %-I:%M %p")
+echo "OK. Signature good until $UNTIL."
+notify "Dictus re-installed. Good until $UNTIL."

@@ -41,8 +41,11 @@ zsh scripts/self-hosted/install-autosign.sh            # install
 zsh scripts/self-hosted/install-autosign.sh --remove   # remove
 ```
 
-Once a day at 8 PM (or on wake) the Mac checks. If the last install is more than 4 days
-old and the iPhone is on the same Wi-Fi, it builds this branch from GitHub and installs it.
+Once a day at 8 PM (or on wake) the Mac checks. If the signature on the phone has less than
+3 days left (`installed-profile-expires`) and the iPhone is on the same Wi-Fi, it builds this
+branch from GitHub and installs it. Before the build it moves the cached Dictus provisioning
+profiles to `old-profiles/`, because Xcode reuses a still-valid cached profile and a
+re-install with it adds no days (this stopped the app on 2026-11-13).
 In System Settings → General → Login Items it is listed as **Dictus AutoSign**.
 Log: `~/Library/Application Support/DictusAutoSign/autosign.log`
 
