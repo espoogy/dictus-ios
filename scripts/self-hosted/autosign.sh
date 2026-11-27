@@ -51,6 +51,10 @@ trap 'rmdir "$LOCK" 2>/dev/null || true' EXIT
 notify() {
   /usr/bin/osascript -e "display notification \"$1\" with title \"Dictus auto-sign\"" || true
 }
+# A pop-up that stays until it is closed (or 1 hour). For problems only Josh can fix.
+alert() {
+  /usr/bin/osascript -e "display alert \"Dictus auto-sign\" message \"$1\" giving up after 3600" >/dev/null 2>&1 || true
+}
 trap 'echo "FAILED"; notify "Re-sign failed. Open the log: ~/Library/Application Support/DictusAutoSign/autosign.log"' ERR
 
 # Expiry date (ISO 8601, UTC) of a provisioning profile file.
@@ -97,7 +101,8 @@ echo "Building commit $(git -C "$SRC" rev-parse --short HEAD)"
 
 # Build and sign. -disableAutomaticPackageResolution forces the exact library
 # versions in Package.resolved, the ones that were checked.
-xcodebuild build \
+BUILD_OUT="$BASE/last-build.txt"
+if ! xcodebuild build \
   -project "$SRC/Dictus.xcodeproj" \
   -scheme DictusApp \
   -configuration Release \
@@ -106,7 +111,18 @@ xcodebuild build \
   -clonedSourcePackagesDirPath "$BASE/packages" \
   -disableAutomaticPackageResolution \
   -allowProvisioningUpdates \
-  -quiet
+  -quiet >"$BUILD_OUT" 2>&1; then
+  grep -E "error:|BUILD FAILED" "$BUILD_OUT" || tail -20 "$BUILD_OUT"
+  echo "FAILED"
+  # Signing needs the Apple ID in Xcode. Apple signs it out now and then, and only
+  # Josh can sign it back in (password + code), so say so in a pop-up.
+  if grep -q "No Accounts" "$BUILD_OUT"; then
+    alert "Xcode is signed out of your Apple ID, so Dictus cannot renew. Open Xcode > Settings > Accounts, click +, and sign in with your Apple ID."
+  else
+    notify "Re-sign failed. Open the log: ~/Library/Application Support/DictusAutoSign/autosign.log"
+  fi
+  exit 1
+fi
 
 APP="$BASE/build/Build/Products/Release-iphoneos/DictusApp.app"
 xcrun devicectl device install app --device "$DEVICE" "$APP"
