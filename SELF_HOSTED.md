@@ -33,6 +33,9 @@ This branch (`self-hosted`) is a private build of Dictus, signed with our own Ap
 - Autocorrect fallback: when the trie finds no correction, `SystemSpellChecker` asks iOS
   (`UITextChecker`, on device) for one. Gates: 4+ letters, guess in the trie, edit distance
   <= half the word length. See `TextPredictionEngine.systemSpellCheck`.
+- Shortcuts action "Transcribe with Dictus" (`TranscribeAudioIntent`, `openAppWhenRun = false`):
+  audio file in, text out, in the background. Shortcut: Record Audio -> Transcribe with Dictus
+  -> Copy to Clipboard. No app switch, because Shortcuts records and Dictus never needs the mic.
 
 ## Auto re-sign every week
 

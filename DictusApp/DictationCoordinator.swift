@@ -304,6 +304,27 @@ class DictationCoordinator: ObservableObject {
     /// off, so the next start applies the setting. Does nothing during a recording.
     func micSettingChanged() { audioEngine.releaseWarmState(reason: "micSettingChanged") }
 
+    /// Self-hosted fork: transcribe audio recorded somewhere else (the "Transcribe with
+    /// Dictus" Shortcuts action). Uses the same model, language and custom vocabulary as
+    /// a dictation, and does not touch the microphone, the keyboard or the Live Activity.
+    ///
+    /// WHY it refuses during a dictation: the speech engine runs one transcription at a
+    /// time, and a dictation the user is speaking into must win.
+    func transcribeExternalAudio(_ samples: [Float]) async throws -> String {
+        guard status == .idle || status == .ready || status == .failed, !isTranscribingInFlight else {
+            throw ExternalTranscriptionError.busy
+        }
+        try await waitingForNeuralEngine { try await self.ensureEngineReady() }
+        let languagePolicy = TranscriptionLanguagePolicy.snapshot()
+        let raw = try await transcriptionService.transcribe(audioSamples: samples, languagePolicy: languagePolicy)
+        let text = DictationTranscript.corrected(raw).text
+        PersistentLog.log(.diagnosticProbe(
+            component: "Shortcuts", instanceID: "transcribeAudio", action: "done",
+            details: "seconds=\(samples.count / 16000) chars=\(text.count)"
+        ))
+        return text
+    }
+
     /// Whether the audio engine is already running, for the foreground warm-up policy.
     var isAudioEngineRunning: Bool { audioEngine.isEngineRunning }
 
