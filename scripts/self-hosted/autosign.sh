@@ -117,6 +117,7 @@ if ! xcodebuild build \
   # Signing needs the Apple ID in Xcode. Apple signs it out now and then, and only
   # Josh can sign it back in (password + code), so say so in a pop-up.
   if grep -q "No Accounts" "$BUILD_OUT"; then
+    rmdir "$LOCK" 2>/dev/null || true   # a run started after sign-in must not wait for the pop-up
     alert "Xcode is signed out of your Apple ID, so Dictus cannot renew. Open Xcode > Settings > Accounts, click +, and sign in with your Apple ID."
   else
     notify "Re-sign failed. Open the log: ~/Library/Application Support/DictusAutoSign/autosign.log"
